@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../companion/companion_voice_source.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../speech/local/local_kokoro_tts.dart';
 import '../../speech/speech_audio.dart';
 import '../../speech/speech_settings.dart';
 import '../../state/android_features.dart';
@@ -23,6 +24,7 @@ import '../speech/call/call_backdrop.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'local_speech_cards.dart';
 import 'remote_speech_settings.dart';
 import 'settings_widgets.dart';
 
@@ -42,6 +44,8 @@ String speechVoiceLabel(L10n l10n, CompanionVoiceSettings? voice) => switch (voi
   CompanionVoiceSettings(source: CompanionVoiceSource.deepseek) =>
     '${l10n.speechVoiceDeepseek} · ${l10n.speechVoiceStellaShort}',
   CompanionVoiceSettings(source: CompanionVoiceSource.system) => l10n.companionVoiceSystem,
+  CompanionVoiceSettings(source: CompanionVoiceSource.kokoro) =>
+    'Kokoro-82M · ${kokoroVoiceById(voice.kokoroVoiceId).name}',
   CompanionVoiceSettings(source: CompanionVoiceSource.preset) => voice.presetInfo.name,
   CompanionVoiceSettings(source: CompanionVoiceSource.openai) => l10n.companionVoiceOpenai,
   CompanionVoiceSettings(source: CompanionVoiceSource.custom) => l10n.companionVoiceCustom,
@@ -206,6 +210,14 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
           ],
         ),
         if (!wordsForIos && selected == VoiceMode.cloud) const _CloudAsrForm(),
+        if (!wordsForIos && !ohos)
+          const SettingsSection(
+            title: 'Handy Offline STT (Whisper)',
+            footer: Text(
+              'Free on-device Whisper via sherpa-onnx. Mirrors Handy offline transcription for Hindi, English, and Hinglish.',
+            ),
+            children: [HandyOfflineSttCard()],
+          ),
         if (remote)
           RemoteSpeechSettings(key: ObjectKey(host?.client), host: host)
         else if (!harmonyLocal && !wordsForIos)

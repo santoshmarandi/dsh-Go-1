@@ -28,6 +28,7 @@ import '../../speech/call/chat_call.dart';
 import '../../speech/call/thinking_cue.dart';
 import '../../speech/call/voice_call.dart';
 import '../../speech/deepseek_speech.dart';
+import '../../speech/local/local_whisper_stt.dart';
 import '../../speech/read_aloud.dart';
 import '../../speech/speech_audio.dart';
 import '../../speech/speech_out.dart';
@@ -223,6 +224,7 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
     ref.listenManual(speechVoiceSettingsProvider, (_, _) => unawaited(_settleVoice()));
     ref.listenManual(voiceSettingsProvider, (_, _) => unawaited(_call.refreshRecognizer()));
     ref.listenManual(cloudAsrProvider, (_, _) => unawaited(_call.refreshRecognizer()));
+    ref.listenManual(localWhisperProvider, (_, _) => unawaited(_call.refreshRecognizer()));
     ref.listenManual(callSettingsProvider.select((s) => s.pause), (_, pause) => _call.setPause(pause));
     ref.listenManual(callSettingsProvider.select((s) => s.background), (_, on) => unawaited(_call.setBackground(on)));
     // Felt only: the call's sounds are the microphone's own, as it opens and closes (_arrived).
@@ -256,7 +258,7 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
     // Setting the speaker up would cut a reply it is reading: that only as the
     // call starts; a change later only starts the phone's engine, and takes
     // effect with the next reply.
-    if (next.source != CompanionVoiceSource.deepseek) {
+    if (next.source != CompanionVoiceSource.deepseek && next.source != CompanionVoiceSource.kokoro) {
       final speaker = ref.read(speechSpeakerProvider);
       unawaited(warm ? speaker.ready(next) : speaker.warmPhone());
     }

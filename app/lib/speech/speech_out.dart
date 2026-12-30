@@ -17,6 +17,7 @@ import '../diagnostics/diagnostics_channel.dart';
 import '../companion/companion_voice.dart';
 import '../companion/companion_voice_source.dart';
 import 'deepseek_speech.dart';
+import 'local/local_kokoro_tts.dart';
 import 'speech_audio.dart';
 import 'speech_compat.dart';
 
@@ -664,6 +665,16 @@ SpeechOut speechOutFor(
 }) {
   if (Platform.operatingSystem == 'ohos' && settings is OhosSpeechVoiceSettings) {
     return _OhosDeepSeekOut(deepseek, audio, voice: settings.voice, call: call, levels: levels, gap: gap);
+  }
+  if (settings.source == CompanionVoiceSource.kokoro) {
+    if (Platform.operatingSystem == 'ohos') return _OhosUnavailableOut();
+    return KokoroOut(
+      audio,
+      speakerId: settings.kokoroVoiceId,
+      speed: settings.kokoroSpeed,
+      call: call,
+      levels: levels,
+    );
   }
   if (settings.source == CompanionVoiceSource.deepseek) {
     if (Platform.operatingSystem == 'ohos') {

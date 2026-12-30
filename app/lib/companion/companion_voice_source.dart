@@ -22,7 +22,7 @@ import '../speech/deepseek_speech.dart';
 
 /// The order the voice page lists them in. [deepseek] is DeepSeek's own speech
 /// API, paid by the signed-in account or the API key (deepseek_speech.dart).
-enum CompanionVoiceSource { deepseek, system, preset, openai, custom }
+enum CompanionVoiceSource { deepseek, system, kokoro, preset, openai, custom }
 
 /// Her style, for services that take one, when the person hasn't written their own.
 const companionVoiceStyleDefault = '用自然、温柔、带一点俏皮的少女语气说，像在陪朋友聊天。';
@@ -188,6 +188,8 @@ class CompanionVoiceSettings {
     this.follow = false,
     this.source = CompanionVoiceSource.system,
     this.deepseekVoice = 'stella',
+    this.kokoroVoiceId = 31,
+    this.kokoroSpeed = 1.0,
     this.preset = 'mimo',
     this.presetKeys = const {},
     this.presetVoices = const {},
@@ -212,6 +214,8 @@ class CompanionVoiceSettings {
   /// the rest of these settings wait for when she has her own again.
   final bool follow;
   final CompanionVoiceSource source;
+  final int kokoroVoiceId;
+  final double kokoroSpeed;
 
   /// [deepSeekVoices]: stella (海星) or tide (暗潮).
   final String deepseekVoice;
@@ -266,7 +270,7 @@ class CompanionVoiceSettings {
   /// Whether the chosen source has what it needs to be asked at all.
   bool get configured => switch (source) {
     // Who pays is only known when asking (deepseek_speech.dart).
-    CompanionVoiceSource.deepseek || CompanionVoiceSource.system => true,
+    CompanionVoiceSource.deepseek || CompanionVoiceSource.system || CompanionVoiceSource.kokoro => true,
     CompanionVoiceSource.preset =>
       presetKey.trim().isNotEmpty && (cloning ? cloneSample.isNotEmpty : presetVoice.trim().isNotEmpty),
     CompanionVoiceSource.openai => openaiBase.trim().isNotEmpty && openaiVoice.trim().isNotEmpty,
@@ -277,6 +281,8 @@ class CompanionVoiceSettings {
     bool? on,
     bool? follow,
     CompanionVoiceSource? source,
+    int? kokoroVoiceId,
+    double? kokoroSpeed,
     String? deepseekVoice,
     String? preset,
     Map<String, String>? presetKeys,
@@ -298,6 +304,8 @@ class CompanionVoiceSettings {
     on: on ?? this.on,
     follow: follow ?? this.follow,
     source: source ?? this.source,
+    kokoroVoiceId: kokoroVoiceId ?? this.kokoroVoiceId,
+    kokoroSpeed: kokoroSpeed ?? this.kokoroSpeed,
     deepseekVoice: deepseekVoice ?? this.deepseekVoice,
     preset: preset ?? this.preset,
     presetKeys: presetKeys ?? this.presetKeys,
@@ -321,6 +329,8 @@ class CompanionVoiceSettings {
   Map<String, Object?> plain() => {
     'follow': follow,
     'source': source.name,
+    'kokoroVoiceId': kokoroVoiceId,
+    'kokoroSpeed': kokoroSpeed,
     'deepseekVoice': deepseekVoice,
     'preset': preset,
     'presetVoices': presetVoices,
@@ -352,6 +362,8 @@ class CompanionVoiceSettings {
       on: on,
       follow: map['follow'] == true,
       source: CompanionVoiceSource.values.asNameMap()[map['source']] ?? d.source,
+      kokoroVoiceId: map['kokoroVoiceId'] is int ? map['kokoroVoiceId'] as int : d.kokoroVoiceId,
+      kokoroSpeed: map['kokoroSpeed'] is num ? (map['kokoroSpeed'] as num).toDouble().clamp(0.5, 2.0) : d.kokoroSpeed,
       deepseekVoice: deepSeekVoices.contains(map['deepseekVoice']) ? map['deepseekVoice'] as String : d.deepseekVoice,
       preset: text('preset', d.preset),
       presetVoices: {
@@ -558,6 +570,7 @@ Future<CompanionVoiceAudio> fetchCompanionVoice(
       CompanionVoiceSource.custom => _custom(settings, text, client),
       CompanionVoiceSource.deepseek ||
       CompanionVoiceSource.system ||
+      CompanionVoiceSource.kokoro ||
       CompanionVoiceSource.preset => throw const CompanionVoiceError('system voice is not fetched'),
     }.timeout(timeout);
   } on TimeoutException {

@@ -22,6 +22,7 @@ import '../../speech/speech_settings.dart';
 import '../../state/account_state.dart';
 import '../../state/android_features.dart' show operatingSystemProvider;
 import '../providers/provider_widgets.dart';
+import '../settings/local_speech_cards.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -396,6 +397,11 @@ class _CompanionVoicePageState extends ConsumerState<CompanionVoicePage> {
               if (!room) (CompanionVoiceSource.deepseek, l10n.speechVoiceDeepseek, l10n.speechVoiceDeepseekHint),
               (CompanionVoiceSource.system, l10n.companionVoiceSystem, l10n.companionVoiceSystemHint),
               if (!ohos) ...[
+                (
+                  CompanionVoiceSource.kokoro,
+                  'Kokoro-82M (Offline Hindi / English)',
+                  'Free on-device neural TTS via sherpa-onnx (~132 MB)',
+                ),
                 (CompanionVoiceSource.preset, l10n.companionVoicePreset, l10n.companionVoicePresetHint),
                 (CompanionVoiceSource.openai, l10n.companionVoiceOpenai, l10n.companionVoiceOpenaiHint),
                 (CompanionVoiceSource.custom, l10n.companionVoiceCustom, l10n.companionVoiceCustomHint),
@@ -414,6 +420,14 @@ class _CompanionVoicePageState extends ConsumerState<CompanionVoicePage> {
               ),
           ],
         ),
+        if (!following && chosen == CompanionVoiceSource.kokoro)
+          KokoroTtsSettingsSection(
+            settings: s,
+            onChanged: (next) {
+              setState(() => _preview = null);
+              unawaited(_set(next));
+            },
+          ),
         if (!following && chosen == CompanionVoiceSource.deepseek)
           SettingsSection(
             title: l10n.companionVoiceVoice,

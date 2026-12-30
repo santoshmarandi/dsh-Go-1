@@ -17,6 +17,7 @@ import '../state/connection_state.dart';
 import '../state/settings_state.dart';
 import '../state/voice_settings.dart';
 import 'deepseek_speech.dart';
+import 'local/local_whisper_stt.dart';
 import 'speech_settings.dart';
 
 abstract class VoiceCloud {
@@ -204,6 +205,9 @@ final callRecognizerProvider = Provider<Future<VoiceCloud?> Function()>((ref) {
       }
       return null;
     }
+
+    final localWhisper = await resolveLocalWhisper(ref);
+    if (localWhisper != null) return localWhisper;
 
     return switch (mode) {
       VoiceMode.engine => await engine() ?? await cloud(VoiceMode.deepseek),
