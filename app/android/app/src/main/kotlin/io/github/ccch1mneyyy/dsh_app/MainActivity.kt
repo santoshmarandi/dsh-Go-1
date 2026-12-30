@@ -282,6 +282,37 @@ class MainActivity : FlutterActivity() {
                     )
                     result.success(null)
                 }
+                "openNativeAntigravity" -> {
+                    try {
+                        startActivity(Intent(this, com.agy.ui.MainActivity::class.java))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("agy_launch_failed", e.message, null)
+                    }
+                }
+                "antigravityNativeStatus" -> {
+                    val running = com.agy.core.CoreRuntimeState.serviceRunning
+                    val ready = !com.agy.core.CoreRuntimeState.serverUrl.isNullOrEmpty()
+                    val installing = com.agy.core.CoreRuntimeState.installing
+                    val error = com.agy.core.CoreRuntimeState.lastError
+                    result.success(mapOf(
+                        "running" to running,
+                        "ready" to ready,
+                        "installing" to installing,
+                        "port" to com.agy.core.CoreRuntimeState.httpsPort,
+                        "version" to com.agy.BuildConfig.CORE_VERSION,
+                        "error" to error,
+                    ))
+                }
+                "stopNativeAntigravity" -> {
+                    try {
+                        com.agy.core.CoreRuntimeState.intentionalStop = true
+                        com.agy.core.CoreServiceLauncher.stop(applicationContext)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("agy_stop_failed", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

@@ -21,6 +21,7 @@ import '../../../speech/speech_audio.dart';
 import '../../../speech/speech_out.dart';
 import '../../../speech/speech_settings.dart';
 import '../../../speech/voice_cloud.dart';
+import '../../../state/antigravity_native.dart';
 import '../../../state/app_notes.dart';
 import '../../../state/voice_state.dart';
 import '../../common/app_sheet.dart';
@@ -383,9 +384,30 @@ class _AgentVoicePanelState extends ConsumerState<AgentVoicePanel> {
               if (!_collapsed) ...[
                 const SizedBox(height: 16),
                 Padding(
-                  padding: const EdgeInsets.only(right: 8, bottom: 20),
+                  padding: const EdgeInsets.only(right: 8, bottom: 10),
                   child: body,
                 ),
+                if (AntigravityNative.supported)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(AppIcons.voice, size: 15),
+                      label: const Text(
+                        'Native Gemini Voice (no STT/TTS)',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                      onPressed: () {
+                        Feel.tick();
+                        _hangUp();
+                        unawaited(AntigravityNative.open());
+                      },
+                    ),
+                  ),
               ],
             ],
           ),

@@ -59,7 +59,8 @@
     <!-- flutter_webrtc's AudioSwitch asks for these; DSH Remote is data only and must not
          manage system audio routing. Its native audio module uses media attributes (webrtc_peer.dart). -->
     <uses-permission android:name="android.permission.BLUETOOTH" tools:node="remove" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" tools:node="remove" />
+    <!-- Needed by embedded Antigravity NativeVoiceAudioEngine for MODE_IN_COMMUNICATION + hardware AEC. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- The rootfs contains plaintext credentials; exclude it from Android backup.
          TODO(targetSdk >= 31): also configure dataExtractionRules. -->
@@ -468,6 +469,19 @@
             android:name="com.google.mlkit.common.internal.MlKitInitProvider"
             android:authorities="${applicationId}.mlkitinitprovider"
             tools:node="remove" />
+        <!-- Embedded Antigravity native runtime (language_server + full-duplex voice relay).
+             Derived from https://github.com/Yhoanes/antigravity-android (NC-BY; see third_party/antigravity-android/). -->
+        <activity
+            android:name="com.agy.ui.MainActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode|density|locale|layoutDirection|fontScale"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
+        <service
+            android:name="com.agy.core.CoreServerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|microphone" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

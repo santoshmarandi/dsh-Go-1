@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/antigravity_native.dart';
 import '../common/masked_text_controller.dart';
 import '../features/feature_widgets.dart';
 import '../providers/provider_widgets.dart';
@@ -223,6 +224,10 @@ class _AntigravityLsSettingsPageState extends ConsumerState<AntigravityLsSetting
     return AppPage.list(
       title: 'Antigravity Live LS',
       children: [
+        if (AntigravityNative.supported) ...[
+          const _AntigravityNativeCard(),
+          const SizedBox(height: 16),
+        ],
         if (_loading)
           const FeatureLoading()
         else ...[
@@ -349,3 +354,112 @@ class _AntigravityLsSettingsPageState extends ConsumerState<AntigravityLsSetting
     );
   }
 }
+
+class _AntigravityNativeCard extends StatefulWidget {
+  const _AntigravityNativeCard();
+
+  @override
+  State<_AntigravityNativeCard> createState() => _AntigravityNativeCardState();
+}
+
+class _AntigravityNativeCardState extends State<_AntigravityNativeCard> {
+  AntigravityNativeStatus? _status;
+  bool _busy = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(_refresh()));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final s = await AntigravityNative.status();
+    if (!mounted) return;
+    setState(() => _status = s);
+  }
+
+  Future<void> _open() async {
+    Feel.tick();
+    await AntigravityNative.open();
+    if (mounted) unawaited(_refresh());
+  }
+
+  Future<void> _stop() async {
+    setState(() => _busy = true);
+    try {
+      await AntigravityNative.stop();
+      await _refresh();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = _status;
+    final running = status?.running == true;
+    final ready = status?.ready == true;
+    final installing = status?.installing == true;
+    final label = installing
+        ? 'Extracting language server…'
+        : ready
+        ? 'Running on 127.0.0.1:${status!.port} · v${status.version}'
+        : running
+        ? 'Starting local language server…'
+        : 'Stopped — taps below launch standalone Antigravity with built-in Gemini Live voice relay (no separate STT/TTS).';
+
+    return SettingsSection(
+      title: 'Embedded Antigravity (Native Voice)',
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 10,
+            children: [
+              Text(
+                label,
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13.5, height: 1.35),
+              ),
+              if (status?.error != null && status!.error!.isNotEmpty)
+                Text(
+                  status.error!,
+                  style: TextStyle(color: scheme.error, fontSize: 12.5),
+                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _busy ? null : () => unawaited(_open()),
+                    icon: const Icon(AppIcons.voice, size: 18),
+                    label: Text(running ? 'Open Antigravity' : 'Launch Antigravity'),
+                  ),
+                  if (running)
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => unawaited(_stop()),
+                      child: const Text('Stop engine'),
+                    ),
+                ],
+              ),
+              Text(
+                'Core host & native AEC voice engine adapted from Yhoanes (https://github.com/Yhoanes/antigravity-android) — Non-Commercial & Attribution.',
+                style: TextStyle(color: scheme.onSurfaceVariant.withValues(alpha: 0.8), fontSize: 11.5, height: 1.3),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+

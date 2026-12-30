@@ -52,3 +52,5 @@ runtime/ohos/process/build/
 # NodeMobile, the runtime archive and addon sources: tooling/ios/prepare-engine.sh
 app/ios/Engine/
 tooling/.node-cache/
+# Staged Antigravity native core + web bundle (260 MB+ binary; staged at build time)
+app/android/app/src/arm64/assets/agy/
