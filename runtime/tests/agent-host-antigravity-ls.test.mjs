@@ -9,6 +9,7 @@ import {
   LS_SERVICE_PREFIX,
   createAntigravityLsBackend as createHostBackend,
   discoverLanguageServer,
+  normalizeLsAddress,
   parseConnectFrames,
 } from '../agent-host/lib/agents/antigravity-ls.js';
 import { createAntigravityLsBackend as createBridgeBackend } from '../bridge/dsh-go-bridge/lib/agents/antigravity-ls.js';
@@ -245,6 +246,13 @@ test('discoverLanguageServer respects env > config.json > hub discovery preceden
     }),
     { address: 'https://127.0.0.1:9999', csrfToken: 'env-tok', source: 'env' },
   );
+
+  // Local binary paths must be rejected and never coerced into http://usr/...
+  assert.deepEqual(
+    discoverLanguageServer({ env: { ANTIGRAVITY_LS_ADDRESS: '/usr/local/bin/agy' }, dataDir, home: root }),
+    { address: 'http://127.0.0.1:5678', csrfToken: 'cfg-tok', model: 'm1', source: 'config' },
+  );
+  assert.equal(normalizeLsAddress('C:\\Program Files\\agy.exe'), undefined);
 });
 
 for (const [name, Hub, createBackend] of [

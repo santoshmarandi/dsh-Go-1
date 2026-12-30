@@ -85,6 +85,7 @@ import 'reply_feel.dart';
 import 'run_info.dart' show narrationOf, toolVerb;
 import 'slash_palette.dart';
 import 'tool_view.dart';
+import 'agent/agent_voice_panel.dart';
 import 'voice/chat_voice.dart';
 import 'voice/voice_controller.dart';
 import 'widgets/activity_strip.dart';
@@ -196,6 +197,17 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   /// Dictation into [_input], as DSH's composer has it.
   late final VoiceInputController _voice;
   late final VoiceInputActiveController _voiceFlag;
+  bool _voiceCallOpen = false;
+  AgentVoiceSummary? _lastVoiceSummary;
+
+  void _toggleVoiceCall() {
+    if (_voice.active) unawaited(_voice.cancel());
+    Feel.tick();
+    setState(() {
+      _voiceCallOpen = !_voiceCallOpen;
+      if (_voiceCallOpen) _lastVoiceSummary = null;
+    });
+  }
 
   /// Pictures picked in the ＋ panel, not sent yet.
   List<DraftAttachment> _drafts = const [];
@@ -1174,6 +1186,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                       unawaited(controller.newChat());
                     }
                   : null,
+              onCall: connected ? _toggleVoiceCall : null,
               // The title opens the conversation's details, as DSH's does
               // (on a wide window it folds and unfolds the panel beside us).
               onTitleTap: () => openAgentDetail(context, toggle: true),
@@ -1299,6 +1312,22 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                   ),
                 ),
               ),
+              if (!_voiceCallOpen && _lastVoiceSummary != null)
+                AgentVoiceTranscriptCard(
+                  summary: _lastVoiceSummary!,
+                  onDismiss: () => setState(() => _lastVoiceSummary = null),
+                ),
+              if (_voiceCallOpen)
+                AgentVoicePanel(
+                  label: label,
+                  onClosed: (summary) {
+                    if (!mounted) return;
+                    setState(() {
+                      _voiceCallOpen = false;
+                      if (summary != null) _lastVoiceSummary = summary;
+                    });
+                  },
+                ),
               PetCover(
                 active: toolbarOpen,
                 child: ExpandableToolbar(

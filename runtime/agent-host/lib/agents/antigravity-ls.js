@@ -42,10 +42,13 @@ export function normalizeLsAddress(raw) {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
+  // Reject local executable/file paths like `/usr/local/bin/agy` or `C:\...`.
+  if (trimmed.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(trimmed)) return undefined;
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   try {
     const parsed = new URL(withScheme);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    if (!parsed.hostname) return undefined;
     return parsed.origin + parsed.pathname.replace(/\/+$/, '');
   } catch {
     return undefined;
