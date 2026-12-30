@@ -1245,6 +1245,36 @@ class AgentChannel {
 
   Future<void> removeCustomAgent(String id) => request('custom-agent-remove', {'backend': id});
 
+  /// Reads the redacted live Antigravity Language Server config on the Host.
+  Future<AgentAntigravityLsConfig> antigravityLsConfig() async =>
+      AgentAntigravityLsConfig.fromJson(await request('antigravity-ls-config', {}));
+
+  /// Saves live Antigravity LS connection settings (`csrfToken` omitted/empty keeps the saved token;
+  /// `clearToken: true` explicitly removes it) and returns the re-probed backend item.
+  Future<AgentAntigravityLsConfigResult> saveAntigravityLsConfig({
+    required String address,
+    String? csrfToken,
+    bool clearToken = false,
+    String? model,
+    String? lang,
+  }) async => AgentAntigravityLsConfigResult.fromJson(
+    await request('antigravity-ls-config-save', {
+      'address': address,
+      if (clearToken)
+        'csrfToken': null
+      else if (csrfToken != null && csrfToken.trim().isNotEmpty)
+        'csrfToken': csrfToken.trim(),
+      'model': model == null || model.trim().isEmpty ? null : model.trim(),
+      'lang': ?lang,
+    }),
+  );
+
+  /// Clears saved live Antigravity LS config on the Host and re-probes detection.
+  Future<AgentAntigravityLsConfigResult> clearAntigravityLsConfig({String? lang}) async =>
+      AgentAntigravityLsConfigResult.fromJson(
+        await request('antigravity-ls-config-clear', {'lang': ?lang}),
+      );
+
   Future<AgentInstallResult> installBackend(String backend) async =>
       AgentInstallResult.fromJson(await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
 

@@ -421,6 +421,27 @@ export function createAgentCommands(hub, {
       }
       return hub.setBackendPath(backend, message.path ?? null, { locale: message.lang });
     },
+    'antigravity-ls-config'() {
+      return hub.antigravityLsConfig();
+    },
+    'antigravity-ls-config-save'(message) {
+      const address = str(message.address, 2048);
+      if (!address) throw bad('address is required');
+      if (message.csrfToken !== undefined && message.csrfToken !== null && typeof message.csrfToken !== 'string') {
+        throw bad('csrfToken must be a string or null');
+      }
+      if (message.model !== undefined && message.model !== null && typeof message.model !== 'string') {
+        throw bad('model must be a string or null');
+      }
+      return hub.saveAntigravityLsConfig({
+        address,
+        csrfToken: message.csrfToken === null ? null : str(message.csrfToken, 4096),
+        model: message.model === null ? null : str(message.model, 256),
+      }, { locale: message.lang });
+    },
+    'antigravity-ls-config-clear'(message) {
+      return hub.clearAntigravityLsConfig({ locale: message.lang });
+    },
     settings(message) {
       const { idleMinutes, maxLive, scanWsl } = message;
       if (idleMinutes !== undefined && ![0, 5, 10, 30, 60].includes(idleMinutes)) throw bad('idleMinutes must be 0, 5, 10, 30 or 60');

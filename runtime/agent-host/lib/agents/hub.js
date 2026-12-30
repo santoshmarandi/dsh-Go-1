@@ -37,7 +37,14 @@ import { CliPaths } from './cli-paths.js';
 import { WslScanner, indexWslMatches } from './wsl-scan.js';
 import { installationOf, installAgent } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
-import { ANTIGRAVITY_LS_ID, createAntigravityLsBackend, discoverLanguageServer } from './antigravity-ls.js';
+import {
+  ANTIGRAVITY_LS_ID,
+  clearLsConfig,
+  createAntigravityLsBackend,
+  discoverLanguageServer,
+  redactLsConfig,
+  saveLsConfig,
+} from './antigravity-ls.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
 import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveQwenArgs } from './acp-env.js';
@@ -736,6 +743,42 @@ export class AgentHub {
     this.#cliEnv.invalidate();
     const { backends: rows } = await this.listSnapshot({ locale, cwd, refresh: true, only: [backendId], wsl: false });
     return { backend: backendId, overridePath, item: rows.find(row => row.id === backendId) ?? null };
+  }
+
+  /** Returns the effective live Antigravity LS configuration with the token redacted. */
+  async antigravityLsConfig() {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const envSnapshot = await this.#cliEnv.resolve().catch(() => undefined);
+    const endpoint = discoverLanguageServer({
+      env: envSnapshot?.env ?? this.#cliEnv.cachedEnv(),
+      dataDir: this.#dataDir(ANTIGRAVITY_LS_ID),
+    });
+    return redactLsConfig(endpoint);
+  }
+
+  /** Saves live Antigravity LS address/token/model and immediately re-probes detection. */
+  async saveAntigravityLsConfig(raw, { locale, cwd = process.cwd() } = {}) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const saved = saveLsConfig(this.#dataDir(ANTIGRAVITY_LS_ID), raw);
+    this.#invalidateDetection(ANTIGRAVITY_LS_ID);
+    this.#catalogs.delete(ANTIGRAVITY_LS_ID);
+    const { backends: rows } = await this.listSnapshot({ locale, cwd, refresh: true, only: [ANTIGRAVITY_LS_ID], wsl: false });
+    return { config: redactLsConfig(saved), item: rows.find(row => row.id === ANTIGRAVITY_LS_ID) ?? null };
+  }
+
+  /** Clears saved live Antigravity LS config and immediately re-probes detection. */
+  async clearAntigravityLsConfig({ locale, cwd = process.cwd() } = {}) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    clearLsConfig(this.#dataDir(ANTIGRAVITY_LS_ID));
+    this.#invalidateDetection(ANTIGRAVITY_LS_ID);
+    this.#catalogs.delete(ANTIGRAVITY_LS_ID);
+    const envSnapshot = await this.#cliEnv.resolve().catch(() => undefined);
+    const next = discoverLanguageServer({
+      env: envSnapshot?.env ?? this.#cliEnv.cachedEnv(),
+      dataDir: this.#dataDir(ANTIGRAVITY_LS_ID),
+    });
+    const { backends: rows } = await this.listSnapshot({ locale, cwd, refresh: true, only: [ANTIGRAVITY_LS_ID], wsl: false });
+    return { config: redactLsConfig(next), item: rows.find(row => row.id === ANTIGRAVITY_LS_ID) ?? null };
   }
 
   #invalidateDetection(id) {

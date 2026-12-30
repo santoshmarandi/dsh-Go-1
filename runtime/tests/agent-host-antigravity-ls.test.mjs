@@ -14,6 +14,8 @@ import {
 import { createAntigravityLsBackend as createBridgeBackend } from '../bridge/dsh-go-bridge/lib/agents/antigravity-ls.js';
 import { AgentHub as HostHub } from '../agent-host/lib/agents/hub.js';
 import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { createAgentCommands as hostCommands, runAgentCommand as hostRun } from '../agent-host/lib/agents/commands.js';
+import { createAgentCommands as bridgeCommands, runAgentCommand as bridgeRun } from '../bridge/dsh-go-bridge/lib/agents/commands.js';
 
 function encodeFrame(payload, flags = 0x00) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
@@ -364,5 +366,76 @@ for (const [name, Hub, createBackend] of [
     } finally {
       resumed.detach();
     }
+  });
+}
+
+for (const [name, Hub, commands, run] of [
+  ['host', HostHub, hostCommands, hostRun],
+  ['bridge', BridgeHub, bridgeCommands, bridgeRun],
+]) {
+  test(`${name}: antigravity-ls-config saves atomically, redacts token, preserves/clears token, and re-probes`, async t => {
+    const root = mkdtempSync(join(tmpdir(), `agy-ls-cfg-${name}-`));
+    const ls = await startMockLs(t);
+    const noop = id => ({ id, descriptor: { label: id }, detect: async () => ({ installed: false }) });
+    const hub = new Hub({
+      dataRoot: root,
+      load: async () => ({
+        claudeBackend: noop('claude'),
+        codexBackend: noop('codex'),
+        antigravityLsBackend: (name === 'host' ? createHostBackend : createBridgeBackend)({
+          dataDir: join(root, 'backends', ANTIGRAVITY_LS_ID),
+          home: root,
+        }),
+        ACP_PRESETS: [],
+      }),
+    });
+    const ops = commands(hub);
+    t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+
+    const initial = await run(ops, { op: 'antigravity-ls-config' });
+    assert.equal(initial.ok, true);
+    assert.equal(initial.result.address, null);
+    assert.equal(initial.result.hasToken, false);
+
+    const saved = await run(ops, {
+      op: 'antigravity-ls-config-save',
+      address: ls.address,
+      csrfToken: ls.token,
+      model: 'MODEL_GEMINI_LIVE',
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.result.config.address, ls.address);
+    assert.equal(saved.result.config.hasToken, true);
+    assert.equal(saved.result.config.tokenTail, ls.token.slice(-4));
+    assert.equal(saved.result.config.csrfToken, undefined);
+    assert.equal(saved.result.item.installed, true);
+    assert.equal(saved.result.item.auth, 'ok');
+
+    // Updating address/model with empty token preserves previously saved token
+    const kept = await run(ops, {
+      op: 'antigravity-ls-config-save',
+      address: ls.address,
+      model: 'MODEL_GEMINI_FAST',
+    });
+    assert.equal(kept.ok, true);
+    assert.equal(kept.result.config.hasToken, true);
+    assert.equal(kept.result.config.model, 'MODEL_GEMINI_FAST');
+
+    // Explicitly clearing token causes auth-missing probe
+    const noToken = await run(ops, {
+      op: 'antigravity-ls-config-save',
+      address: ls.address,
+      csrfToken: null,
+    });
+    assert.equal(noToken.ok, true);
+    assert.equal(noToken.result.config.hasToken, false);
+    assert.equal(noToken.result.item.auth, 'missing');
+
+    // Clearing config removes config.json and resets status to not-installed
+    const cleared = await run(ops, { op: 'antigravity-ls-config-clear' });
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.result.config.address, null);
+    assert.equal(cleared.result.item.installed, false);
+    assert.equal(cleared.result.item.status, 'not-installed');
   });
 }

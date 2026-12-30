@@ -10,7 +10,7 @@
 //   2. Config file: `<dataDir>/config.json` (`{ address, csrfToken, model? }`)
 //   3. Hub discovery file: `~/.gemini/antigravity/daemon/hub_*.json`
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -73,6 +73,61 @@ export function readLsConfig(dataDir) {
     model: typeof data.model === 'string' && data.model.trim() ? data.model.trim() : undefined,
     source: 'config',
   };
+}
+
+/** Redacts secret token before sending LS configuration over RPC/UI. */
+export function redactLsConfig(endpoint) {
+  if (!endpoint) return { address: null, hasToken: false, tokenTail: null, model: null, source: null };
+  const token = typeof endpoint.csrfToken === 'string' ? endpoint.csrfToken : '';
+  return {
+    address: endpoint.address ?? null,
+    hasToken: token.length > 0,
+    tokenTail: token.length > 0 ? token.slice(-4) : null,
+    model: endpoint.model ?? null,
+    source: endpoint.source ?? null,
+  };
+}
+
+/**
+ * Atomically saves `<dataDir>/config.json` with mode 0o600.
+ * Passing `csrfToken: undefined` or `''` keeps the previously saved token;
+ * passing `csrfToken: null` explicitly removes it.
+ */
+export function saveLsConfig(dataDir, raw) {
+  if (!dataDir) throw new AgentError('bad-request', 'dataDir is required');
+  const address = normalizeLsAddress(raw?.address);
+  if (!address) throw new AgentError('bad-request', 'address must be a valid http(s) URL or host:port');
+  const existing = readLsConfig(dataDir);
+  let csrfToken;
+  if (raw?.csrfToken === null) {
+    csrfToken = undefined;
+  } else if (typeof raw?.csrfToken === 'string' && raw.csrfToken.trim()) {
+    csrfToken = raw.csrfToken.trim();
+  } else {
+    csrfToken = existing?.csrfToken;
+  }
+  const model = raw?.model === null
+    ? undefined
+    : typeof raw?.model === 'string' && raw.model.trim()
+      ? raw.model.trim()
+      : undefined;
+  const payload = {
+    address,
+    ...(csrfToken ? { csrfToken } : {}),
+    ...(model ? { model } : {}),
+  };
+  mkdirSync(dataDir, { recursive: true });
+  const target = join(dataDir, 'config.json');
+  const tmp = `${target}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, target);
+  return { ...payload, source: 'config' };
+}
+
+/** Removes `<dataDir>/config.json` if present. */
+export function clearLsConfig(dataDir) {
+  if (!dataDir) return;
+  rmSync(join(dataDir, 'config.json'), { force: true });
 }
 
 /** Scans `~/.gemini/antigravity/daemon/hub_*.json` (newest first) for a readable LS endpoint. */

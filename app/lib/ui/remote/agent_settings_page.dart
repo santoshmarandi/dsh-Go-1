@@ -54,6 +54,7 @@ import 'agent_inventory_pages.dart';
 import 'agent_providers_page.dart' show agentSignsInPerService;
 import 'agent_scan_widgets.dart';
 import 'agent_sign_in_page.dart';
+import 'antigravity_ls_settings_page.dart';
 import 'channels/channel_bits.dart' show agentRouteLabel;
 import 'model_channels_page.dart';
 
@@ -193,7 +194,7 @@ class _AgentSettingsPageState extends ConsumerState<AgentSettingsPage> {
     final channels = ref.watch(modelChannelsProvider).value;
     final current = ref.watch(agentBackendChoiceProvider) == _id;
     final canInstall = agentBackendCanInstall(backend);
-    final allowOverride = !_id.startsWith('acp:custom-');
+    final allowOverride = !_id.startsWith('acp:custom-') && _id != antigravityLsBackendId;
     final source = agentSourceLabel(l10n, backend.source);
     final isStale = backend.stale;
     final showBrokenCard = backend.isBroken && !isStale;
@@ -237,6 +238,22 @@ class _AgentSettingsPageState extends ConsumerState<AgentSettingsPage> {
       slivers: [
         SliverList.list(
           children: [
+            if (_id == antigravityLsBackendId) ...[
+              ListPageCard(
+                children: [
+                  ListPageRow(
+                    key: const ValueKey('antigravity-ls-configure'),
+                    icon: AppIcons.link,
+                    title: 'Live Language Server',
+                    subtitle: backend.executablePath ?? 'Configure address & CSRF token',
+                    subtitleMaxLines: 2,
+                    chevron: true,
+                    onTap: () => push(AntigravityLsSettingsPage.route()),
+                  ),
+                ],
+              ),
+              gap,
+            ],
             if (showBrokenCard) ...[
               ListPageCard(
                 children: [

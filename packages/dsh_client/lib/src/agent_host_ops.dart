@@ -662,3 +662,51 @@ class AgentSubagentPage {
   final int skippedFromStart;
   final String? sourceCursor;
 }
+
+/// Redacted live Antigravity Language Server connection settings on a Host.
+/// The Host never sends the CSRF token back: [tokenTail] is its last four characters.
+class AgentAntigravityLsConfig {
+  const AgentAntigravityLsConfig({
+    this.address,
+    this.hasToken = false,
+    this.tokenTail,
+    this.model,
+    this.source,
+  });
+
+  factory AgentAntigravityLsConfig.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentAntigravityLsConfig(
+      address: _nonEmptyString(map['address']),
+      hasToken: asBool(map['hasToken']) ?? false,
+      tokenTail: _nonEmptyString(map['tokenTail']),
+      model: _nonEmptyString(map['model']),
+      source: _nonEmptyString(map['source']),
+    );
+  }
+
+  final String? address;
+  final bool hasToken;
+  final String? tokenTail;
+  final String? model;
+
+  /// `env`, `config`, `daemon`, or null when unconfigured.
+  final String? source;
+}
+
+/// Response from saving or clearing the live Antigravity LS config on a Host.
+class AgentAntigravityLsConfigResult {
+  const AgentAntigravityLsConfigResult({required this.config, this.item});
+
+  factory AgentAntigravityLsConfigResult.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    final rawItem = asMap(map['item']);
+    return AgentAntigravityLsConfigResult(
+      config: AgentAntigravityLsConfig.fromJson(map['config']),
+      item: rawItem == null ? null : AgentBackendInfo.fromJson(rawItem),
+    );
+  }
+
+  final AgentAntigravityLsConfig config;
+  final AgentBackendInfo? item;
+}
