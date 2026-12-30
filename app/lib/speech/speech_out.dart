@@ -124,7 +124,7 @@ String speakable(String markdown) {
   return s.replaceAll(RegExp(r'\n{2,}'), '\n').trim();
 }
 
-final _sentenceEnd = RegExp(r'[。！？!?…~～；;\n]+|[.](?=\s)');
+final _sentenceEnd = RegExp(r'[。！？!?।॥…~～；;\n]+|[.](?=\s)');
 final _pause = RegExp(r'[，,、：:）)」』]');
 
 /// Where the first piece may end before its sentence does: a comma or a colon

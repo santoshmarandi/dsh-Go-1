@@ -104,14 +104,116 @@ Future<bool> isLocalKokoroInstalled() async {
       await Directory('${dir.path}/espeak-ng-data').exists();
 }
 
+/// Normalizes punctuation and strips unsupported symbols before Kokoro synthesis.
+/// Notably converts Devanagari danda (`।` / `॥`) into `.` because sherpa-onnx
+/// v1.13.4's Kokoro lexicon mapper does not convert them.
+String normalizeForKokoro(String text) {
+  var s = text
+      .replaceAll('॥', '. ')
+      .replaceAll('।', '. ')
+      .replaceAll('“', '"')
+      .replaceAll('”', '"')
+      .replaceAll('‘', "'")
+      .replaceAll('’', "'")
+      .replaceAll('—', ', ')
+      .replaceAll('–', ', ')
+      .replaceAll('…', '. ')
+      .replaceAll(RegExp(r'[\u200B-\u200F\uFEFF]'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  // Collapse repeated ASCII periods created by normalization.
+  s = s.replaceAll(RegExp(r'\.\s*\.+'), '.');
+  return s;
+}
+
+final _kokoroSentenceBoundary = RegExp(r'(?<=[.!?।॥;\n])\s+');
+final _kokoroClauseBoundary = RegExp(r'(?<=[,:])\s+');
+final _kokoroWordChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// Splits normalized text into individual speakable sentences capped at [maxChars]
+/// so Kokoro-82M synthesizes every sentence reliably and never truncates long replies.
+List<String> splitKokoroChunks(String text, {int maxChars = 160}) {
+  final cleaned = normalizeForKokoro(text);
+  if (cleaned.isEmpty) return const [];
+
+  final out = <String>[];
+  void push(String piece) {
+    final trimmed = piece.trim();
+    if (trimmed.isEmpty || !_kokoroWordChar.hasMatch(trimmed)) return;
+    if (trimmed.length <= maxChars) {
+      out.add(trimmed);
+      return;
+    }
+    // Split overly long sentence on commas/colons first, then spaces.
+    final clauses = trimmed.split(_kokoroClauseBoundary);
+    final buf = StringBuffer();
+    for (final clause in clauses) {
+      final c = clause.trim();
+      if (c.isEmpty) continue;
+      if (buf.isEmpty) {
+        if (c.length <= maxChars) {
+          buf.write(c);
+        } else {
+          _splitByWords(c, maxChars, out);
+        }
+      } else if (buf.length + 1 + c.length <= maxChars) {
+        buf
+          ..write(' ')
+          ..write(c);
+      } else {
+        out.add(buf.toString());
+        buf.clear();
+        if (c.length <= maxChars) {
+          buf.write(c);
+        } else {
+          _splitByWords(c, maxChars, out);
+        }
+      }
+    }
+    if (buf.isNotEmpty) out.add(buf.toString());
+  }
+
+  for (final sentence in cleaned.split(_kokoroSentenceBoundary)) {
+    push(sentence);
+  }
+  return out;
+}
+
+void _splitByWords(String text, int maxChars, List<String> out) {
+  final words = text.split(RegExp(r'\s+'));
+  final buf = StringBuffer();
+  for (final word in words) {
+    if (word.isEmpty) continue;
+    if (buf.isEmpty) {
+      buf.write(word);
+    } else if (buf.length + 1 + word.length <= maxChars) {
+      buf
+        ..write(' ')
+        ..write(word);
+    } else {
+      final s = buf.toString().trim();
+      if (s.isNotEmpty && _kokoroWordChar.hasMatch(s)) out.add(s);
+      buf
+        ..clear()
+        ..write(word);
+    }
+  }
+  final tail = buf.toString().trim();
+  if (tail.isNotEmpty && _kokoroWordChar.hasMatch(tail)) out.add(tail);
+}
+
 /// Persistent background isolate keeping Kokoro-82M loaded across sentences.
+///
+/// The model is initialized ONCE per directory with `lexicon: ''` and a default
+/// `lang` (`'hi'` so eSpeak-NG is always active). Per-utterance language (`'hi'`,
+/// `'en-us'`, `'en-gb'`) is supplied via `OfflineTtsGenerationConfig.extra['lang']`
+/// so Hinglish / mixed replies NEVER free and reload the 114 MB model mid-reply.
 class _KokoroWorker {
   Isolate? _isolate;
   SendPort? _send;
   Completer<void>? _ready;
   int _nextId = 1;
   final _pending = <int, Completer<({Uint8List pcm, int sampleRate})>>{};
-  String _loadedKey = '';
 
   Future<void> _ensureStarted() async {
     if (_isolate != null && _send != null) return;
@@ -150,21 +252,18 @@ class _KokoroWorker {
     required String lang,
   }) async {
     await _ensureStarted();
-    final key = '$dirPath|$lang';
     final id = _nextId++;
     final waiter = Completer<({Uint8List pcm, int sampleRate})>();
     _pending[id] = waiter;
     _send!.send({
       'op': 'synthesize',
       'id': id,
-      'reload': key != _loadedKey,
       'dir': dirPath,
       'lang': lang,
       'text': text,
       'sid': speakerId,
       'speed': speed,
     });
-    _loadedKey = key;
     return waiter.future;
   }
 
@@ -173,7 +272,6 @@ class _KokoroWorker {
     _isolate?.kill(priority: Isolate.immediate);
     _isolate = null;
     _send = null;
-    _loadedKey = '';
     for (final waiter in _pending.values) {
       if (!waiter.isCompleted) waiter.completeError(StateError('Kokoro worker disposed'));
     }
@@ -184,6 +282,7 @@ class _KokoroWorker {
     final inbox = ReceivePort();
     parent.send(inbox.sendPort);
     sherpa.OfflineTts? tts;
+    String? loadedDir;
     var initialized = false;
 
     inbox.listen((message) {
@@ -192,6 +291,7 @@ class _KokoroWorker {
       if (op == 'dispose') {
         tts?.free();
         tts = null;
+        loadedDir = null;
         inbox.close();
         return;
       }
@@ -202,18 +302,15 @@ class _KokoroWorker {
           sherpa.initBindings();
           initialized = true;
         }
-        final reload = message['reload'] == true;
         final dir = message['dir'] as String;
         final lang = message['lang'] as String;
-        if (reload || tts == null) {
+        // Initialize once per directory; per-sentence lang rides in extra['lang'].
+        if (tts == null || loadedDir != dir) {
           tts?.free();
-          final lexicon = switch (lang) {
-            'en-us' when File('$dir/lexicon-us-en.txt').existsSync() => '$dir/lexicon-us-en.txt',
-            'en-gb' when File('$dir/lexicon-gb-en.txt').existsSync() => '$dir/lexicon-gb-en.txt',
-            _ => '',
-          };
+          tts = null;
+          loadedDir = null;
           final threads = Platform.numberOfProcessors.clamp(2, 4);
-          tts = sherpa.OfflineTts(
+          final created = sherpa.OfflineTts(
             sherpa.OfflineTtsConfig(
               model: sherpa.OfflineTtsModelConfig(
                 kokoro: sherpa.OfflineTtsKokoroModelConfig(
@@ -221,8 +318,8 @@ class _KokoroWorker {
                   voices: '$dir/voices.bin',
                   tokens: '$dir/tokens.txt',
                   dataDir: '$dir/espeak-ng-data',
-                  lexicon: lexicon,
-                  lang: lang,
+                  lexicon: '',
+                  lang: 'hi',
                 ),
                 numThreads: threads,
                 debug: false,
@@ -230,11 +327,17 @@ class _KokoroWorker {
               ),
             ),
           );
+          tts = created;
+          loadedDir = dir;
         }
-        final generated = tts!.generate(
+        final generated = tts!.generateWithConfig(
           text: message['text'] as String,
-          sid: message['sid'] as int,
-          speed: (message['speed'] as num).toDouble().clamp(0.5, 2.0),
+          config: sherpa.OfflineTtsGenerationConfig(
+            sid: message['sid'] as int,
+            speed: (message['speed'] as num).toDouble().clamp(0.5, 2.0),
+            silenceScale: 0.2,
+            extra: {'lang': lang},
+          ),
         );
         final pcm = float32ToPcm16Bytes(generated.samples);
         parent.send({
@@ -261,24 +364,40 @@ Future<bool> previewKokoroVoice({
   if (!await isLocalKokoroInstalled()) return false;
   final dir = await localKokoroDir();
   final voice = kokoroVoiceById(speakerId);
-  final sampleText = text ??
+  final rawText = text ??
       (voice.lang == 'hi'
-          ? 'नमस्ते, मैं Kokoro ऑफ़लाइन आवाज़ हूँ।'
-          : 'Hello, I am Kokoro running offline on your phone.');
-  final result = await _sharedKokoroWorker.synthesize(
-    dirPath: dir.path,
-    text: sampleText,
-    speakerId: speakerId,
-    speed: speed,
-    lang: resolveKokoroLang(speakerId, sampleText),
-  );
-  if (result.pcm.isEmpty) return false;
+          ? 'नमस्ते, मैं Kokoro ऑफ़लाइन आवाज़ हूँ। अब मैं पूरा जवाब पढ़ सकती हूँ।'
+          : 'Hello, I am Kokoro running offline on your phone. I can read your full reply now.');
+  final chunks = splitKokoroChunks(rawText);
+  if (chunks.isEmpty) return false;
   final id = 'kokoro-preview-${DateTime.now().microsecondsSinceEpoch}';
-  if (!await audio.open(id, rate: result.sampleRate, call: false, levels: false)) return false;
-  await audio.write(id, result.pcm);
+  var opened = false;
+  for (final chunk in chunks) {
+    final result = await _sharedKokoroWorker.synthesize(
+      dirPath: dir.path,
+      text: chunk,
+      speakerId: speakerId,
+      speed: speed,
+      lang: resolveKokoroLang(speakerId, chunk),
+    );
+    if (result.pcm.isEmpty) continue;
+    if (!opened) {
+      opened = true;
+      if (!await audio.open(id, rate: result.sampleRate, call: false, levels: false)) return false;
+    }
+    await audio.write(id, result.pcm);
+  }
+  if (!opened) return false;
   await audio.end(id);
   return true;
 }
+
+typedef KokoroSynthesizeFn = Future<({Uint8List pcm, int sampleRate})> Function({
+  required String text,
+  required int speakerId,
+  required double speed,
+  required String lang,
+});
 
 int _kokoroStreams = 0;
 
@@ -291,7 +410,10 @@ class KokoroOut implements SpeechOut {
     this.speed = 1.0,
     this.call = false,
     this.levels = false,
-  }) {
+    @visibleForTesting KokoroSynthesizeFn? synthesize,
+    @visibleForTesting Future<bool> Function()? installedCheck,
+  }) : _synthesizeOverride = synthesize,
+       _installedCheck = installedCheck {
     _sub = _audio.events.listen(_onAudioEvent);
   }
 
@@ -300,9 +422,11 @@ class KokoroOut implements SpeechOut {
   final double speed;
   final bool call;
   final bool levels;
+  final KokoroSynthesizeFn? _synthesizeOverride;
+  final Future<bool> Function()? _installedCheck;
 
   final String id = 'kokoro-${++_kokoroStreams}';
-  final _chunker = SpeechChunker(first: 10, target: 110, max: 260);
+  final _chunker = SpeechChunker(first: 10, target: 45, max: 160);
   final _queue = Queue<String>();
   final _heardPieces = <String>[];
   final _events = StreamController<SpeechOutEvent>.broadcast();
@@ -314,6 +438,8 @@ class KokoroOut implements SpeechOut {
   bool _opened = false;
   bool _writing = false;
   bool _endSent = false;
+  int _spokenChunks = 0;
+  Object? _lastSynthError;
 
   @override
   Stream<SpeechOutEvent> get events => _events.stream;
@@ -327,11 +453,17 @@ class KokoroOut implements SpeechOut {
   @override
   bool get canDuck => true;
 
+  void _enqueuePieces(Iterable<String> pieces) {
+    for (final piece in pieces) {
+      _queue.addAll(splitKokoroChunks(piece));
+    }
+  }
+
   @override
   void add(String text) {
     if (_stopped || _ended || _finished) return;
     _chunker.add(text);
-    _queue.addAll(_chunker.take());
+    _enqueuePieces(_chunker.take());
     unawaited(_drain());
   }
 
@@ -339,7 +471,7 @@ class KokoroOut implements SpeechOut {
   void finish() {
     if (_stopped || _ended || _finished) return;
     _finished = true;
-    _queue.addAll(_chunker.take(final_: true));
+    _enqueuePieces(_chunker.take(final_: true));
     unawaited(_drain());
   }
 
@@ -361,22 +493,41 @@ class KokoroOut implements SpeechOut {
     if (_writing || _stopped || _ended) return;
     _writing = true;
     try {
-      if (!await isLocalKokoroInstalled()) {
+      final ready = await (_installedCheck?.call() ?? isLocalKokoroInstalled());
+      if (!ready) {
         _fail(StateError('Kokoro-82M model is not downloaded yet'));
         return;
       }
-      final dir = await localKokoroDir();
+      final dirPath = _synthesizeOverride == null ? (await localKokoroDir()).path : '';
       while (_queue.isNotEmpty && !_stopped) {
         final piece = _queue.removeFirst();
-        final result = await _sharedKokoroWorker.synthesize(
-          dirPath: dir.path,
-          text: piece,
-          speakerId: speakerId,
-          speed: speed,
-          lang: resolveKokoroLang(speakerId, piece),
-        );
+        final lang = resolveKokoroLang(speakerId, piece);
+        ({Uint8List pcm, int sampleRate}) result;
+        try {
+          result = _synthesizeOverride != null
+              ? await _synthesizeOverride(
+                  text: piece,
+                  speakerId: speakerId,
+                  speed: speed,
+                  lang: lang,
+                )
+              : await _sharedKokoroWorker.synthesize(
+                  dirPath: dirPath,
+                  text: piece,
+                  speakerId: speakerId,
+                  speed: speed,
+                  lang: lang,
+                );
+        } on Object catch (error) {
+          _lastSynthError = error;
+          debugPrint('KokoroOut: skipped chunk after synthesis error: $error');
+          continue;
+        }
         if (_stopped) return;
-        if (result.pcm.isEmpty) continue;
+        if (result.pcm.isEmpty) {
+          debugPrint('KokoroOut: empty PCM for chunk (${piece.length} chars, lang=$lang)');
+          continue;
+        }
         if (!_opened) {
           _opened = true;
           if (!await _audio.open(id, rate: result.sampleRate, call: call, levels: levels)) {
@@ -385,10 +536,16 @@ class KokoroOut implements SpeechOut {
           }
         }
         _heardPieces.add(piece);
+        _spokenChunks++;
         var waiting = await _audio.write(id, result.pcm);
+        if (waiting < 0 && !_stopped) {
+          _fail(StateError('Audio stream closed while playing Kokoro-82M'));
+          return;
+        }
         while (waiting > 24000 * 2 * 2 && !_stopped) {
           await Future<void>.delayed(const Duration(milliseconds: 120));
           waiting = await _audio.waiting(id);
+          if (waiting < 0) break;
         }
       }
     } on Object catch (error) {
@@ -402,6 +559,8 @@ class KokoroOut implements SpeechOut {
       _endSent = true;
       if (_opened) {
         unawaited(_audio.end(id));
+      } else if (_spokenChunks == 0 && _lastSynthError != null) {
+        _close(SpeechOutFailed(_lastSynthError!));
       } else {
         _close(const SpeechOutDone());
       }

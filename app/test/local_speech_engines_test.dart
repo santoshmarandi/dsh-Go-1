@@ -1,9 +1,61 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dsh_app/companion/companion_voice_source.dart';
 import 'package:dsh_app/speech/local/local_kokoro_tts.dart';
 import 'package:dsh_app/speech/local/local_whisper_stt.dart';
+import 'package:dsh_app/speech/speech_audio.dart';
+import 'package:dsh_app/speech/speech_out.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeSpeechAudio implements SpeechAudio {
+  final _events = StreamController<SpeechAudioEvent>.broadcast();
+  final openedIds = <String>[];
+  final writes = <Uint8List>[];
+  var ended = false;
+  var stopped = false;
+
+  @override
+  Stream<SpeechAudioEvent> get events => _events.stream;
+
+  @override
+  bool get requiresSpeakerAck => false;
+
+  @override
+  Future<bool> open(String id, {int rate = 24000, bool call = false, bool levels = false}) async {
+    openedIds.add(id);
+    return true;
+  }
+
+  @override
+  Future<int> write(String id, Uint8List bytes) async {
+    writes.add(bytes);
+    if (writes.length == 1) {
+      _events.add(PlayEvent(id, PlayPhase.start));
+    }
+    return bytes.length;
+  }
+
+  @override
+  Future<int> waiting(String id) async => 0;
+
+  @override
+  Future<void> end(String id) async {
+    ended = true;
+    _events.add(PlayEvent(id, PlayPhase.done));
+  }
+
+  @override
+  Future<void> stop() async {
+    stopped = true;
+  }
+
+  @override
+  Future<void> duck(String id, bool on) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 Uint8List _buildPcm16Wav(List<int> samples, {int sampleRate = 16000, int channels = 1}) {
   final dataBytes = samples.length * 2;
@@ -99,5 +151,78 @@ void main() {
     expect(restored.source, CompanionVoiceSource.kokoro);
     expect(restored.kokoroVoiceId, 33);
     expect(restored.kokoroSpeed, closeTo(1.15, 1e-6));
+  });
+
+  test('SpeechChunker splits Devanagari danda sentences', () {
+    final chunker = SpeechChunker(first: 10, target: 20, max: 160);
+    chunker.add('यह पहला वाक्य है। यह दूसरा वाक्य है। यह तीसरा वाक्य है॥ धन्यवाद।');
+    final pieces = [...chunker.take(), ...chunker.take(final_: true)];
+    expect(pieces.length, greaterThanOrEqualTo(3));
+    expect(pieces.first, contains('यह पहला वाक्य है'));
+    expect(pieces.join(' '), contains('तीसरा वाक्य'));
+    expect(pieces.join(' '), contains('धन्यवाद'));
+  });
+
+  test('normalizeForKokoro and splitKokoroChunks handle Hindi, Hinglish, and long clauses', () {
+    final normalized = normalizeForKokoro('नमस्ते॥ यह पहला वाक्य है। Hello world…');
+    expect(normalized, isNot(contains('।')));
+    expect(normalized, isNot(contains('॥')));
+    expect(normalized, isNot(contains('…')));
+
+    final chunks = splitKokoroChunks('नमस्ते भाई। This is sentence two! ये तीसरा वाक्य है? Final line.');
+    expect(chunks.length, 4);
+    expect(chunks[0], contains('नमस्ते भाई'));
+    expect(chunks[1], 'This is sentence two!');
+    expect(chunks[2], contains('तीसरा वाक्य'));
+    expect(chunks[3], 'Final line.');
+
+    final long = List.filled(40, 'bahut_lamba_shabd').join(' ');
+    final splitLong = splitKokoroChunks(long, maxChars: 120);
+    expect(splitLong.length, greaterThan(1));
+    expect(splitLong.every((c) => c.length <= 120), isTrue);
+  });
+
+  test('KokoroOut reads every sentence even when one chunk returns empty or switches language', () async {
+    final audio = _FakeSpeechAudio();
+    final seen = <(String text, String lang)>[];
+    final done = Completer<SpeechOutEvent>();
+
+    final out = KokoroOut(
+      audio,
+      speakerId: 3, // English voice + Devanagari forces hi -> en-us switching
+      installedCheck: () async => true,
+      synthesize: ({required text, required speakerId, required speed, required lang}) async {
+        seen.add((text, lang));
+        if (seen.length == 2) {
+          // Simulate one bad/empty chunk; remaining sentences MUST still play.
+          return (pcm: Uint8List(0), sampleRate: 24000);
+        }
+        return (pcm: Uint8List(4800), sampleRate: 24000);
+      },
+    );
+
+    out.events.listen((event) {
+      if ((event is SpeechOutDone || event is SpeechOutFailed) && !done.isCompleted) {
+        done.complete(event);
+      }
+    });
+
+    out
+      ..add('नमस्ते दोस्त। ')
+      ..add('Second sentence skipped. ')
+      ..add('Third sentence plays! ')
+      ..add('चौथा वाक्य भी चलेगा।')
+      ..finish();
+
+    final terminal = await done.future.timeout(const Duration(seconds: 5));
+    expect(terminal, isA<SpeechOutDone>());
+    expect(seen.length, 4);
+    expect(seen[0].$2, 'hi');
+    expect(seen[1].$2, 'en-us');
+    expect(seen[2].$2, 'en-us');
+    expect(seen[3].$2, 'hi');
+    expect(audio.openedIds.length, 1);
+    expect(audio.writes.length, 3);
+    expect(audio.ended, isTrue);
   });
 }
