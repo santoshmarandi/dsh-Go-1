@@ -45,7 +45,7 @@ import 'agent_mode_sheet.dart' show showAgentModeSheet;
 String? agentIntro(L10n l10n, String backendId) => switch (backendId) {
   'claude' => l10n.agentIntroClaude,
   'codex' => l10n.agentIntroCodex,
-  'acp:agy' => l10n.agentIntroAgy,
+  'acp:agy' || 'antigravity-ls' => l10n.agentIntroAgy,
   'acp:pi' => l10n.agentIntroPi,
   _ => null,
 };

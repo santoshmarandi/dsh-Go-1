@@ -30,6 +30,7 @@ String peerName(String address) {
     'claude' => 'Claude',
     'codex' => 'Codex',
     'acp:agy' => 'Antigravity',
+    'antigravity-ls' => 'Antigravity (Live LS)',
     'acp:gemini' => 'Gemini',
     'acp:qwen' => 'Qwen',
     'acp:opencode' => 'OpenCode',
@@ -91,7 +92,7 @@ String _displayLabel(String agentId, String label) {
   final canonical = peerName(agentId);
   if (label.isEmpty) return canonical;
   return switch (agentId) {
-    AgentMark.dshId || 'acp:dsh' || 'claude' || 'codex' || 'acp:agy' => canonical,
+    AgentMark.dshId || 'acp:dsh' || 'claude' || 'codex' || 'acp:agy' || 'antigravity-ls' => canonical,
     _ => label,
   };
 }

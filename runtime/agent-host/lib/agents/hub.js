@@ -37,6 +37,7 @@ import { CliPaths } from './cli-paths.js';
 import { WslScanner, indexWslMatches } from './wsl-scan.js';
 import { installationOf, installAgent } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
+import { ANTIGRAVITY_LS_ID, createAntigravityLsBackend, discoverLanguageServer } from './antigravity-ls.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
 import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveQwenArgs } from './acp-env.js';
@@ -269,7 +270,10 @@ export class AgentHub {
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive });
     this.#sessionModes = new SessionModes(dataRoot);
-    this.#load = load ?? (() => import(VENDOR.href));
+    this.#load = load ?? (async () => ({
+      ...await import(VENDOR.href),
+      antigravityLsBackend: createAntigravityLsBackend({ dataDir: this.#dataDir(ANTIGRAVITY_LS_ID) }),
+    }));
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
     this.#mcpServers = mcpServers;
     this.#mcpLenders = Array.isArray(mcpLenders) ? mcpLenders.filter(lender => typeof lender?.lend === 'function') : [];
@@ -411,7 +415,12 @@ export class AgentHub {
         ...dshSpec ? [dshSpec] : [],
         ...customSpecs.map(spec => this.#wrapCustomSpec(module, spec)),
       ];
-      const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
+      const backends = [
+        module.claudeBackend,
+        module.codexBackend,
+        ...(module.antigravityLsBackend ? [module.antigravityLsBackend] : []),
+        ...specs.map(spec => module.createAcpBackend(spec)),
+      ];
       const map = new Map(backends.map(backend => [backend.id, backend]));
       this.#backendMap = map;
       return { module, backends: map };
@@ -498,6 +507,18 @@ export class AgentHub {
   }
 
   #locateFast(backend, module, envSnapshot) {
+    if (backend.id === ANTIGRAVITY_LS_ID) {
+      const endpoint = discoverLanguageServer({ env: envSnapshot?.env, dataDir: this.#dataDir(ANTIGRAVITY_LS_ID) });
+      if (!endpoint) return { installed: false, cliFound: false, status: 'not-installed' };
+      return {
+        installed: false,
+        cliFound: true,
+        status: 'checking',
+        executablePath: endpoint.address,
+        source: endpoint.source,
+        offPath: false,
+      };
+    }
     const located = this.#locateForBackend(backend.id, module, envSnapshot);
     if (located?.missingOverride) {
       const msg = `Configured executable not found: ${located.missingOverride}`;

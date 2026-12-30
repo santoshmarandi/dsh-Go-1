@@ -16,7 +16,7 @@ import '../empty_actions.dart' show quietCardRim, quietChipFill;
     AgentMark.dshId || 'acp:dsh' || 'dsh-desktop' => 'dsh',
     'claude' => 'claude',
     'codex' => 'codex',
-    'acp:agy' => 'antigravity',
+    'acp:agy' || 'antigravity-ls' => 'antigravity',
     'acp:gemini' => 'gemini',
     'acp:qwen' => 'qwen',
     'acp:opencode' => 'opencode',
